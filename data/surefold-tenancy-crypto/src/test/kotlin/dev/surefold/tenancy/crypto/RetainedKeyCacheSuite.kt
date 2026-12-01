@@ -1437,20 +1437,6 @@ object RetainedKeyCallersSuite : Suite(concurrent = false, isolated = true) {
             }
         }
 
-        test("a committed admission observer throw preserves original and runs no body") {
-            val callers = KeyCallers(SingleFlight())
-            val marker = IllegalStateException("synthetic admission observer")
-            val body = HandoffDecision<Unit>()
-            atDeliveryCommit({ stack -> stack.any { it.methodName == "admit" } }, { throw marker }) {
-                shouldThrow<IllegalStateException>({ callers.call { body.tryComplete(Unit) } }) {
-                    (it === marker) shouldBe true
-                }
-            }
-            body.peek() shouldBe null
-            callers.call { body.tryComplete(Unit) }
-            body.peek() shouldBe Unit
-        }
-
         test("ordinary interrupt and cancellation retain ordered owned releases") {
             val ordinary = IllegalStateException("synthetic caller")
             val interrupted = InterruptedException("synthetic caller")
@@ -1603,139 +1589,6 @@ object RetainedKeyCallersSuite : Suite(concurrent = false, isolated = true) {
                 nested.suppressed.toList() shouldBe listOf(primary)
             }
         }
-
-        test("the Solo probe interrupts a real pending Shared commit without changing its value") {
-            val probe = CallerFenceProbe()
-            val state = Shared(0)
-            val failed = HandoffDecision<InterruptedException>()
-            withCallerFenceContention(probe, { state.peek() shouldBe 0 }) {
-                shouldThrow<InterruptedException>({ state.update { it + 1 } }) {
-                    failed.tryComplete(it)
-                    it.stackTrace.any { frame -> frame.methodName == "awaitFree" } shouldBe true
-                    it.stackTrace.any { frame -> frame.methodName == "commit\$dev_surefold_surefold" } shouldBe true
-                }
-                Thread.currentThread().isInterrupted shouldBe false
-            }
-            (failed.peek() != null) shouldBe true
-            state.peek() shouldBe 0
-            state.update { it + 1 }
-            state.peek() shouldBe 1
-            probe.target.awaitValue().isAlive shouldBe false
-            probe.holder.awaitValue().isAlive shouldBe false
-        }
-
-        test("a fresh commit after the Solo interruption survives its observer failure and owned unwind") {
-            val probe = CallerFenceProbe()
-            val state = Shared(0)
-            val observed = HandoffDecision<Int>()
-            val released = HandoffDecision<ExitCase>()
-            val marker = IllegalStateException("synthetic probe observer")
-            withCallerFenceContention(probe, { state.peek() shouldBe 0 }) {
-                shouldThrow<InterruptedException>({ state.update { it + 1 } }) {
-                    it.stackTrace.any { frame -> frame.methodName == "awaitFree" } shouldBe true
-                }
-                shouldThrow<IllegalStateException>({
-                    resourceScope {
-                        onRelease { exit -> released.tryComplete(exit) }
-                        atDeliveryCommit({ stack -> stack.any { it.methodName == "modify" } }, {
-                            observed.tryComplete(state.peek())
-                            throw marker
-                        }) { state.modify { it + 1 to Unit } }
-                    }
-                }) { (it === marker) shouldBe true }
-            }
-            observed.peek() shouldBe 1
-            state.peek() shouldBe 1
-            released.peek() shouldBe ExitCase.Failure(marker)
-        }
-
-        test("an assertion failure while Solo is held releases every gate and joins both workers") {
-            val probe = CallerFenceProbe()
-            val state = Shared(0)
-            val marker = AssertionError("synthetic probe assertion")
-            shouldThrow<AssertionError>({
-                withCallerFenceContention(probe, { throw marker }) { state.update { it + 1 } }
-            }) { (it === marker) shouldBe true }
-            probe.target.awaitValue().isAlive shouldBe false
-            probe.holder.awaitValue().isAlive shouldBe false
-            probe.blocker.sleepers() shouldBe 0
-            probe.holderStart.sleepers() shouldBe 0
-            probe.targetStart.sleepers() shouldBe 0
-            probe.pause.sleepers() shouldBe 0
-            state.peek() shouldBe 0
-            state.update { it + 1 }
-            state.peek() shouldBe 1
-        }
-
-        listOf(false, true).forEach { stop ->
-            test("pause-only handoffs retain late state and clean up after assertion: $stop") {
-                val probe = CallerFenceProbe()
-                val start = TestClock(Instant.EPOCH)
-                val hold = TestClock(Instant.EPOCH)
-                val entered = Promise<Nothing, Unit>()
-                val captured = HandoffDecision<Int>()
-                val handoffs = Shared(0)
-                val state = Shared(0)
-                val marker = AssertionError("synthetic after-admission assertion")
-                scope {
-                    resourceScope {
-                        onRelease { _ ->
-                            start.adjust(1.seconds)
-                            hold.adjust(1.seconds)
-                        }
-                        val late = async {
-                            start.sleep(1.seconds)
-                            state.update { it + 1 }
-                            entered.succeed(Unit)
-                            hold.sleep(1.seconds)
-                        }
-                        eventually(5.seconds) { start.sleepers() shouldBe 1 }
-                        val exercise = {
-                            withCallerFenceContention(
-                                probe, { state.peek() shouldBe 0 },
-                                interruptAfterPause = false,
-                                afterHolder = {
-                                    onRelease { _ ->
-                                        start.adjust(1.seconds)
-                                        hold.adjust(1.seconds)
-                                    }
-                                    handoffs.update { it + 1 }
-                                    start.adjust(1.seconds)
-                                    entered.awaitValue()
-                                    eventually(5.seconds) { hold.sleepers() shouldBe 1 }
-                                },
-                                afterResume = {
-                                    val target = probe.target.awaitValue()
-                                    eventually(5.seconds) {
-                                        (captured.peek() != null) shouldBe true
-                                        target.state shouldBe Thread.State.WAITING
-                                        (LockSupport.getBlocker(target) === late) shouldBe true
-                                    }
-                                    captured.peek() shouldBe 1
-                                    handoffs.peek() shouldBe 1
-                                    hold.sleepers() shouldBe 1
-                                    if (stop) throw marker
-                                    hold.adjust(1.seconds)
-                                },
-                            ) {
-                                captured.tryComplete(state.modify { it + 10 to it })
-                                late.await()
-                            }
-                        }
-                        if (stop) shouldThrow<AssertionError>({ exercise() }) { (it === marker) shouldBe true }
-                        else exercise()
-                        late.await()
-                    }
-                }
-                captured.peek() shouldBe 1
-                state.peek() shouldBe 11
-                probe.target.awaitValue().isAlive shouldBe false
-                probe.holder.awaitValue().isAlive shouldBe false
-                listOf(start, hold, probe.blocker, probe.holderStart, probe.targetStart, probe.pause).forEach {
-                    it.sleepers() shouldBe 0
-                }
-            }
-        }
     }
 }
 
@@ -1871,80 +1724,37 @@ object RetainedKeyCallersCloseSuite : Suite(concurrent = false, isolated = true)
             }
         }
 
-        listOf(false, true).forEach { stop ->
-            test("atomic caller fence captures late admission and cleans up after assertion: $stop") {
-                val probe = CallerFenceProbe()
+        test("a call arriving during close is refused or waited for, never neither") {
+            repeat(RACE_ROUNDS) {
                 val callers = KeyCallers(SingleFlight())
-                val start = TestClock(Instant.EPOCH)
-                val hold = TestClock(Instant.EPOCH)
-                val entered = Promise<Nothing, Unit>()
-                val returned = HandoffDecision<Unit>()
-                val marker = AssertionError("synthetic held-caller admission assertion")
-                scope {
-                    resourceScope {
-                        onRelease { _ ->
-                            start.adjust(1.seconds)
-                            hold.adjust(1.seconds)
-                        }
-                        val late = async {
-                            start.sleep(1.seconds)
-                            callers.call {
-                                entered.succeed(Unit)
-                                hold.sleep(1.seconds)
-                            }
-                        }
-                        eventually(5.seconds) { start.sleepers() shouldBe 1 }
-                        val exercise = {
-                            withCallerFenceContention(
-                                probe, {
-                                    val stack = probe.target.awaitValue().stackTrace
-                                    stack.any { it.methodName == "fence" } shouldBe true
-                                    stack.any { it.methodName == "closeAndAwait" } shouldBe true
-                                },
-                                interruptAfterPause = false,
-                                afterHolder = {
-                                    onRelease { _ ->
-                                        start.adjust(1.seconds)
-                                        hold.adjust(1.seconds)
+                val events = Shared(emptyList<String>())
+                val ready = Promise<Nothing, Unit>()
+                val answer = clock.locally(SystemClock) {
+                    timeout(10.seconds) {
+                        scope {
+                            val call = async {
+                                ready.awaitValue()
+                                Either.catchOrThrow<IllegalStateException, Unit> {
+                                    callers.call {
+                                        events.update { it + "entered" }
+                                        events.update { it + "left" }
                                     }
-                                    start.adjust(1.seconds)
-                                    entered.awaitValue()
-                                    eventually(5.seconds) { hold.sleepers() shouldBe 1 }
-                                },
-                                afterResume = {
-                                    val target = probe.target.awaitValue()
-                                    eventually(5.seconds) {
-                                        probe.pause.sleepers() shouldBe 0
-                                        hold.sleepers() shouldBe 1
-                                        val stack = target.stackTrace
-                                        val observing = target.state == Thread.State.TIMED_WAITING &&
-                                            LockSupport.getBlocker(target) != null &&
-                                            stack.any { it.methodName == "observe" } &&
-                                            stack.any { it.methodName == "closeAndAwait" }
-                                        (returned.peek() != null || observing) shouldBe true
-                                    }
-                                    returned.peek() shouldBe null
-                                    if (stop) throw marker
-                                    hold.adjust(1.seconds)
-                                },
-                            ) {
-                                callers.closeAndAwait()
-                                returned.tryComplete(Unit)
+                                }
                             }
+                            ready.succeed(Unit)
+                            callers.closeAndAwait()
+                            events.update { it + "closed" }
+                            call.await()
                         }
-                        if (stop) shouldThrow<AssertionError>({ exercise() }) { (it === marker) shouldBe true }
-                        else exercise()
-                        late.await()
                     }
                 }
-                returned.peek() shouldBe Unit
-                probe.target.awaitValue().isAlive shouldBe false
-                probe.holder.awaitValue().isAlive shouldBe false
-                listOf(start, hold, probe.blocker, probe.holderStart, probe.targetStart, probe.pause).forEach {
-                    it.sleepers() shouldBe 0
-                }
-                shouldThrow<IllegalStateException>({ callers.call { throw AssertionError("closed body ran") } }) {
-                    it.message shouldBe "the key cache is closed"
+                when (answer) {
+                    is Either.Right -> events.peek() shouldBe listOf("entered", "left", "closed")
+
+                    is Either.Left -> {
+                        answer.value.message shouldBe "the key cache is closed"
+                        events.peek() shouldBe listOf("closed")
+                    }
                 }
             }
         }
@@ -1985,30 +1795,8 @@ object RetainedKeyCallersCloseSuite : Suite(concurrent = false, isolated = true)
             }
         }
 
-        test("a real precommit fence interruption clears before retry and restores at close exit") {
-            val probe = CallerFenceProbe()
-            val callers = KeyCallers(SingleFlight())
-            val committed = HandoffDecision<Unit>()
-            val flag = HandoffDecision<Boolean>()
-            withCallerFenceContention(probe, {
-                val stack = checkNotNull(probe.waiting.peek()).stackTrace
-                stack.any { it.methodName == "closeAndAwait" } shouldBe true
-                stack.any { it.methodName == "fence" } shouldBe true
-                committed.peek() shouldBe null
-            }) {
-                atDeliveryCommit({ stack -> stack.any { it.methodName == "fence" } }, {
-                    Thread.currentThread().isInterrupted shouldBe false
-                    committed.tryComplete(Unit)
-                }) { callers.closeAndAwait() }
-                flag.tryComplete(Thread.currentThread().isInterrupted)
-            }
-            committed.peek() shouldBe Unit
-            flag.peek() shouldBe true
-            shouldThrow<IllegalStateException>({ callers.call {} }) { it.message shouldBe "the key cache is closed" }
-        }
-
         listOf("plain", "cycle", "disabled", "cancellation").forEach { mode ->
-            test("committed fence and reap failures retain received roots for $mode") {
+            test("close cleanup failures retain received roots for $mode") {
                 val probe = PendingCallerProbe()
                 val nested = IllegalStateException("synthetic nested close failure")
                 val primary: Throwable = when (mode) {
@@ -2021,11 +1809,11 @@ object RetainedKeyCallersCloseSuite : Suite(concurrent = false, isolated = true)
                 val later = InterruptedException("synthetic committed reap")
                 val expected = if (mode == "plain" || mode == "cycle") nested else primary
                 pendingCaller(probe, invoke = { callers ->
-                    atDeliveryCommit({ stack -> stack.any { it.methodName == "fence" } }, { throw primary }) {
-                        atDeliveryCommit({ stack -> stack.any { it.methodName == "reap" } }, { throw later }) {
-                            shouldThrow<Throwable>({ callers.closeAndAwait() }) { (it === expected) shouldBe true }
-                        }
-                    }
+                    val ledger = KeyCacheLedger()
+                    ledger.owe(once { throw primary })
+                    ledger.owe(once { throw later })
+                    shouldThrow<Throwable>({ callers.closeAndAwait(ledger) }) { (it === expected) shouldBe true }
+                    ledger.drain()
                 })
                 probe.ended.peek() shouldBe true
                 if (mode == "disabled") primary.suppressed.toList() shouldBe emptyList()
@@ -2039,23 +1827,23 @@ object RetainedKeyCallersCloseSuite : Suite(concurrent = false, isolated = true)
             val error = Any()
             val release = IllegalStateException("synthetic reap after Fail")
             pendingCaller(probe, invoke = { callers ->
+                val ledger = KeyCacheLedger()
                 val answer = attempt<Any, Unit> {
                     val owner = this
-                    atDeliveryCommit({ stack -> stack.any { it.methodName == "fence" } }, { owner.fail(error) }) {
-                        atDeliveryCommit({ stack -> stack.any { it.methodName == "reap" } }, { throw release }) {
-                            shouldThrow<Throwable>({ callers.closeAndAwait() }) { signal ->
-                                signal.stackTrace.toList() shouldBe emptyList()
-                                signal.suppressed.toList() shouldBe listOf(release)
-                                throw signal
-                            }
-                        }
+                    ledger.owe(once { owner.fail(error) })
+                    ledger.owe(once { throw release })
+                    shouldThrow<Throwable>({ callers.closeAndAwait(ledger) }) { signal ->
+                        signal.stackTrace.toList() shouldBe emptyList()
+                        signal.suppressed.toList() shouldBe listOf(release)
+                        throw signal
                     }
                 }
                 answer.shouldBeLeft { (it === error) shouldBe true }
+                ledger.drain()
             })
         }
 
-        test("same-owner direct inherited and observer closes refuse before fencing") {
+        test("same-owner direct and inherited closes refuse before fencing") {
             val flights = SingleFlight<Any, KeyError, Unit>()
             val callers = KeyCallers(flights)
             resourceScope {
@@ -2071,10 +1859,6 @@ object RetainedKeyCallersCloseSuite : Suite(concurrent = false, isolated = true)
                         refuse()
                         Either.Right(Unit)
                     }
-                }
-                atDeliveryCommit({ stack -> stack.any { it.methodName == "admit" } }, refuse) { callers.call {} }
-                atDeliveryCommit({ stack -> stack.any { it.methodName == "fence" } }, refuse) {
-                    callers.closeAndAwait()
                 }
             }
         }
@@ -2143,7 +1927,7 @@ object RetainedKeyCallersCloseSuite : Suite(concurrent = false, isolated = true)
                             "ordinary" -> transact { invoke() }
                             "nested" -> transact { transact { invoke() } }
                             "solo" -> transact(soloAfter = 0) { invoke() }
-                            else -> throw CallerFenceProbeSetupFailure()
+                            else -> throw DeliveryProbeSetupFailure()
                         }
                     }
                     callers.call {}
@@ -2155,20 +1939,13 @@ object RetainedKeyCallersCloseSuite : Suite(concurrent = false, isolated = true)
             }
         }
 
-        test("committed terminal reap is not repeated and an empty close has nothing to reap") {
+        test("a second close and a close with no callers return at once") {
             val callers = KeyCallers(SingleFlight())
-            val first = HandoffDecision<Unit>()
-            val again = HandoffDecision<Unit>()
             callers.call {}
-            atDeliveryCommit({ stack -> stack.any { it.methodName == "reap" } }, { first.tryComplete(Unit) }) {
-                callers.closeAndAwait()
-            }
-            atDeliveryCommit({ stack -> stack.any { it.methodName == "reap" } }, { again.tryComplete(Unit) }) {
-                callers.closeAndAwait()
-                KeyCallers(SingleFlight()).closeAndAwait()
-            }
-            first.peek() shouldBe Unit
-            again.peek() shouldBe null
+            callers.closeAndAwait()
+            callers.closeAndAwait()
+            KeyCallers(SingleFlight()).closeAndAwait()
+            shouldThrow<IllegalStateException>({ callers.call {} }) { it.message shouldBe "the key cache is closed" }
         }
 
         test("an assertion during pending observation releases every test gate and joins both workers") {
@@ -2916,14 +2693,9 @@ private fun callerFailure(primary: Throwable, expectedExit: ExitCase) {
 private fun callerGuard(mode: String) {
     val callers = KeyCallers(SingleFlight())
     val body = HandoffDecision<Unit>()
-    val commits = Shared(0)
     val invoke = {
-        atDeliveryCommit({ stack -> stack.any { it.methodName == "admit" } }, {
-            commits.update { it + 1 }
-        }) {
-            shouldThrow<IllegalStateException>({ callers.call { body.tryComplete(Unit) } }) {
-                it.message shouldBe "the operation cannot run inside a transaction"
-            }
+        shouldThrow<IllegalStateException>({ callers.call { body.tryComplete(Unit) } }) {
+            it.message shouldBe "the operation cannot run inside a transaction"
         }
     }
     when (mode) {
@@ -2933,100 +2705,9 @@ private fun callerGuard(mode: String) {
         else -> throw DeliveryProbeSetupFailure()
     }
     body.peek() shouldBe null
-    commits.peek() shouldBe 0
     callers.call { body.tryComplete(Unit) }
     body.peek() shouldBe Unit
 }
-
-private fun withCallerFenceContention(
-    probe: CallerFenceProbe,
-    whileBlocked: () -> Unit,
-    interruptAfterPause: Boolean = true,
-    afterHolder: ResourceScope.() -> Unit = {},
-    afterResume: () -> Unit = {},
-    invoke: () -> Unit,
-) {
-    clock.locally(SystemClock) {
-        timeout(10.seconds) {
-            scope {
-                val blocker = async { probe.blocker.sleep(1.seconds) }
-                resourceScope {
-                    onRelease { _ -> blocker.cancel() }
-                    val holder = async {
-                        probe.holder.succeed(Thread.currentThread())
-                        probe.holderStart.sleep(1.seconds)
-                        transact(soloAfter = 0) { blocker.await() }
-                    }
-                    val target = async {
-                        probe.target.succeed(Thread.currentThread())
-                        probe.targetStart.sleep(1.seconds)
-                        probe.run(interruptAfterPause, invoke)
-                    }
-                    val holderThread = probe.holder.awaitValue()
-                    val targetThread = probe.target.awaitValue()
-                    eventually(5.seconds) { probe.blocker.sleepers() shouldBe 1 }
-                    eventually(5.seconds) { probe.holderStart.sleepers() shouldBe 1 }
-                    eventually(5.seconds) { probe.targetStart.sleepers() shouldBe 1 }
-                    probe.holderStart.adjust(1.seconds)
-                    eventually(5.seconds) { (LockSupport.getBlocker(holderThread) === blocker) shouldBe true }
-                    probe.targetStart.adjust(1.seconds)
-                    eventually(5.seconds) { probe.pause.sleepers() shouldBe 1 }
-                    (probe.waiting.peek() === targetThread) shouldBe true
-                    whileBlocked()
-                    probe.blocker.adjust(1.seconds)
-                    holder.await()
-                    afterHolder()
-                    probe.pause.adjust(1.seconds)
-                    afterResume()
-                    target.await()
-                }
-            }
-        }
-    }
-}
-
-@OptIn(TurnSeam::class)
-private class CallerFenceProbe {
-    val holder = Promise<Nothing, Thread>()
-    val target = Promise<Nothing, Thread>()
-    val blocker = TestClock(Instant.EPOCH)
-    val holderStart = TestClock(Instant.EPOCH)
-    val targetStart = TestClock(Instant.EPOCH)
-    val pause = TestClock(Instant.EPOCH)
-    val waiting = HandoffDecision<Thread>()
-
-    fun run(interruptAfterPause: Boolean = true, invoke: () -> Unit) {
-        val current = Thread.currentThread()
-        val turns = object : Turns {
-            override fun forking(): Any = this
-            override fun started(ticket: Any) = Unit
-            override fun ended() = Unit
-            override fun woke() = Unit
-            override fun waking(thread: Thread) = Unit
-            override fun parking(): Boolean {
-                if (Thread.currentThread() !== current) return true
-                val stack = current.stackTrace
-                val nearest = stack.firstOrNull {
-                    (it.className == "dev.surefold.Solo" && it.methodName == "awaitFree") ||
-                        (it.className == "dev.surefold.TestClock" && it.methodName == "awaitUntil")
-                }
-                if (nearest?.className != "dev.surefold.Solo") return true
-                if (stack.none {
-                        it.className == "dev.surefold.Transaction" && it.methodName == "commit\$dev_surefold_surefold"
-                    } ||
-                    !waiting.tryComplete(current)
-                ) throw CallerFenceProbeSetupFailure()
-                // The nested clock park passes through this seam without selecting the outer Solo frame again.
-                pause.sleep(1.seconds)
-                if (interruptAfterPause) current.interrupt()
-                return false
-            }
-        }
-        takingTurns(turns, invoke)
-    }
-}
-
-private class CallerFenceProbeSetupFailure : IllegalStateException("synthetic caller fence probe setup failed")
 
 private class PendingCallerProbe {
     val gate = TestClock(Instant.EPOCH)
@@ -3121,4 +2802,12 @@ private fun pendingCaller(
             }
         }
     }
+}
+
+private const val RACE_ROUNDS = 200
+
+/** An owed action that throws [failure] on its first attempt only, so a later drain discharges it. */
+private fun once(failure: () -> Unit): () -> Unit {
+    val attempts = Shared(0)
+    return { if (attempts.modify { it + 1 to (it == 0) }) failure() }
 }

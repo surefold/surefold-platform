@@ -18,6 +18,8 @@ import dev.surefold.surefoldLocal
 import dev.surefold.use
 import java.time.Instant
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -708,19 +710,15 @@ internal class KeyCacheLedger(
 
 /** Admission and the final unwind boundary of this cache's callers. */
 internal class KeyCallers(private val flights: SingleFlight<Any, KeyError, Unit>) {
-    private class Ticket {
-        val finished = HandoffDecision<Unit>()
-    }
+    // Spec 0004: a call adds itself here, then reads [closed]; close sets [closed], then waits for this to be zero.
+    private val inFlight = AtomicInteger(0)
 
-    private data class CallerState(
-        val closed: Boolean = false,
-        val tickets: List<Ticket> = emptyList(),
-    )
+    // Spec 0004: set once by close, after which no call is admitted.
+    private val closed = AtomicBoolean(false)
 
     private class Invocation {
         val failures = mutableListOf<Throwable>()
         val observed = mutableListOf<Throwable>()
-        var admitted = false
 
         fun record(failure: Throwable) {
             if (failures.none { it === failure }) failures.add(failure)
@@ -755,15 +753,11 @@ internal class KeyCallers(private val flights: SingleFlight<Any, KeyError, Unit>
         }
     }
 
-    private enum class CloseStage { FENCE, REVOKE, STOP, OBSERVE, REAP }
+    private enum class CloseStage { REVOKE, STOP, OBSERVE }
 
     private inner class Closing {
         val outcome = Invocation()
         var interrupted = Thread.interrupted()
-        private var fenced = false
-        private var observing = false
-        private var remaining = emptyList<Ticket>()
-        private var terminal = emptyList<Ticket>()
 
         fun sample() {
             outcome.refresh()
@@ -773,28 +767,11 @@ internal class KeyCallers(private val flights: SingleFlight<Any, KeyError, Unit>
         fun phase(stage: CloseStage, ledger: KeyCacheLedger?) {
             runPhase({
                 when (stage) {
-                    CloseStage.FENCE -> fence()
                     CloseStage.REVOKE -> checkNotNull(ledger).fenceForClose()
                     CloseStage.STOP -> flights.closeAndJoin()
                     CloseStage.OBSERVE -> observe()
-                    CloseStage.REAP -> reap()
                 }
-            }, {
-                when (stage) {
-                    CloseStage.FENCE -> {
-                        val current = state.peek()
-                        fenced = current.closed
-                        remaining = current.tickets
-                        fenced
-                    }
-
-                    CloseStage.REVOKE -> checkNotNull(ledger).closed()
-
-                    CloseStage.REAP -> state.peek().tickets.none { ticket -> terminal.any { it === ticket } }
-
-                    CloseStage.STOP, CloseStage.OBSERVE -> false
-                }
-            })
+            }, { stage == CloseStage.REVOKE && checkNotNull(ledger).closed() })
         }
 
         fun drain(ledger: KeyCacheLedger, public: Boolean) {
@@ -836,49 +813,13 @@ internal class KeyCallers(private val flights: SingleFlight<Any, KeyError, Unit>
             }
         }
 
-        private fun fence() {
-            remaining = state.modify { current -> current.copy(closed = true) to current.tickets }
-            fenced = true
-        }
-
-        // A failed native marker read is retained without preventing attempts of the other captured markers.
-        @Suppress("TooGenericExceptionCaught")
         private fun observe() {
-            if (!observing) {
-                if (!fenced) remaining = state.peek().tickets
-                observing = true
-            }
-            while (remaining.isNotEmpty()) {
-                remaining = remaining.filter { ticket ->
-                    val attempt = Invocation()
-                    try {
-                        if (ticket.finished.peek() == null) true
-                        else {
-                            terminal = terminal + ticket
-                            false
-                        }
-                    } catch (failure: Throwable) {
-                        attempt.record(failure)
-                        outcome.record(failure)
-                        attempt.refresh()
-                        attempt.observed.all { it is InterruptedException }
-                    } finally {
-                        sample()
-                    }
+            while (inFlight.get() != 0) {
+                try {
+                    SystemClock.sleep(10.milliseconds)
+                } finally {
+                    sample()
                 }
-                if (remaining.isNotEmpty()) {
-                    try {
-                        SystemClock.sleep(10.milliseconds)
-                    } finally {
-                        sample()
-                    }
-                }
-            }
-        }
-
-        private fun reap() {
-            if (terminal.isNotEmpty()) state.update { current ->
-                current.copy(tickets = current.tickets.filterNot { ticket -> terminal.any { it === ticket } })
             }
         }
     }
@@ -895,6 +836,7 @@ internal class KeyCallers(private val flights: SingleFlight<Any, KeyError, Unit>
         checkNotInTransaction()
         check(identity !in active.get()) { "a key cache caller cannot close its owner" }
         val closing = Closing()
+        closed.set(true)
         var boundaryFailure: Throwable? = null
         try {
             try {
@@ -925,18 +867,25 @@ internal class KeyCallers(private val flights: SingleFlight<Any, KeyError, Unit>
 
     private val identity = Any()
     private val active = surefoldLocal<Set<Any>> { emptySet() }
-    private val state = Shared(CallerState())
 
     private inner class AcceptedCall {
-        val ticket = Ticket()
         val invocation = Invocation()
+        private var admitted = false
 
         fun <A> run(body: () -> A, refuse: () -> A = ::closedKeyCache): A = withinOwner {
-            if (admit(ticket, invocation)) body()
-            else {
-                invocation.assembled()?.let { throw it }
-                refuse()
-            }
+            if (admit()) body() else refuse()
+        }
+
+        // Written here, then read: close does the mirror, so whichever goes second sees the other (spec 0004).
+        private fun admit(): Boolean {
+            inFlight.incrementAndGet()
+            admitted = !closed.get()
+            if (!admitted) inFlight.decrementAndGet()
+            return admitted
+        }
+
+        fun finish() {
+            if (admitted) inFlight.decrementAndGet()
         }
 
         fun abort(call: KeyCacheLedger.DeliveryCall<*>) {
@@ -969,7 +918,7 @@ internal class KeyCallers(private val flights: SingleFlight<Any, KeyError, Unit>
         try {
             accepted.run(body)
         } finally {
-            accepted.ticket.finished.tryComplete(Unit)
+            accepted.finish()
         }
     }
 
@@ -979,7 +928,7 @@ internal class KeyCallers(private val flights: SingleFlight<Any, KeyError, Unit>
         try {
             return accepted.run(body) { Either.Left(viewDenied) }
         } finally {
-            accepted.ticket.finished.tryComplete(Unit)
+            accepted.finish()
         }
     }
 
@@ -996,26 +945,7 @@ internal class KeyCallers(private val flights: SingleFlight<Any, KeyError, Unit>
             }
             return answer
         } finally {
-            accepted.ticket.finished.tryComplete(Unit)
+            accepted.finish()
         }
-    }
-
-    // A committed observer failure cannot undo acceptance or license body entry.
-    @Suppress("TooGenericExceptionCaught")
-    private fun admit(ticket: Ticket, invocation: Invocation): Boolean {
-        val terminal = state.peek().tickets.filter { it.finished.peek() != null }
-        try {
-            invocation.admitted = state.modify { current ->
-                if (current.closed) current to false
-                else current.copy(
-                    tickets = current.tickets.filterNot { old -> terminal.any { it === old } } + ticket,
-                ) to true
-            }
-        } catch (failure: Throwable) {
-            invocation.record(failure)
-            invocation.admitted = state.peek().tickets.any { it === ticket }
-            return false
-        }
-        return invocation.admitted
     }
 }

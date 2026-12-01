@@ -1,11 +1,10 @@
 package dev.surefold.tenancy.crypto
 
 import dev.surefold.Clock
-import dev.surefold.Counter
 import dev.surefold.HandoffDecision
-import dev.surefold.Metrics
 import dev.surefold.Promise
 import dev.surefold.Shared
+import dev.surefold.SingleFlight
 import dev.surefold.SystemClock
 import dev.surefold.awaitValue
 import dev.surefold.clock
@@ -13,7 +12,6 @@ import dev.surefold.fail.Either
 import dev.surefold.junit.Suite
 import dev.surefold.junit.shouldBe
 import dev.surefold.junit.shouldThrow
-import dev.surefold.metrics
 import dev.surefold.resourceScope
 import dev.surefold.scope
 import dev.surefold.test.eventually
@@ -78,36 +76,18 @@ object KeyCachePublicCloseSuite : Suite() {
             held.close()
         }
 
-        test("an accepted lease reaching enrolment after close fencing has no loader") {
-            val cache = KeyCache()
-            val admitted = Promise<Nothing, Unit>()
-            val release = Promise<Nothing, Unit>()
-            val probe = CloseProbe()
-            timed {
-                scope {
-                    onClose { release.succeed(Unit) }
-                    val waiting = async {
-                        val clockAfterClose = object : Clock by SystemClock {
-                            override fun now(): Instant = error("fenced receipt must not sample time")
-                        }
-                        clock.locally(clockAfterClose) {
-                            afterAdmission({
-                                admitted.succeed(Unit)
-                                release.awaitValue()
-                            }) {
-                                cache.lease(identity) { error("fenced receipt must refuse") }
-                            }
-                        }
-                    }
-                    admitted.awaitValue()
-                    val closing = async { probe.close(cache) }
-                    probe.requireWaiting()
-
-                    release.succeed(Unit)
-                    waiting.await() shouldBe denied
-                    closing.await() shouldBe Either.Right(Unit)
-                }
+        test("an admitted lease reaching enrolment after close fencing has no loader") {
+            val ledger = KeyCacheLedger()
+            val callers = KeyCallers(SingleFlight())
+            ledger.fenceForClose()
+            val clockAfterClose = object : Clock by SystemClock {
+                override fun now(): Instant = error("fenced receipt must not sample time")
             }
+            clock.locally(clockAfterClose) {
+                val receipt = ledger.enrol(identity, clock.get())
+                KeyCacheLedger.DeliveryCall.view(callers, ledger, receipt) { error("fenced receipt must refuse") }
+            } shouldBe denied
+            callers.closeAndAwait(ledger)
         }
 
         test("close joins the cache loader and restores the closer's interruption") {
@@ -202,22 +182,5 @@ object KeyCachePublicCloseSuite : Suite() {
             }
             finished.peek() shouldBe null
         }
-    }
-
-    private fun <A> afterAdmission(pause: () -> Unit, body: () -> A): A {
-        val previous = metrics.get()
-        val thread = Thread.currentThread()
-        val seen = HandoffDecision<Unit>()
-        val observed = object : Metrics by previous {
-            override fun counter(name: String, tags: Map<String, String>): Counter = Counter { count ->
-                previous.counter(name, tags).increment(count)
-                val commit = name == "surefold.transact.runs" && tags["outcome"] == "committed"
-                if (commit && Thread.currentThread() === thread) {
-                    val admission = thread.stackTrace.any { it.methodName.substringBefore('$') == "admit" }
-                    if (admission && seen.tryComplete(Unit)) pause()
-                }
-            }
-        }
-        return metrics.locally(observed, body)
     }
 }
