@@ -70,7 +70,7 @@ this same p99 by an owner decision of 4 November 2026.
 
 - [x] **`key-view-use-counted`** — counts steps per use; adds the bench. surefold-platform#29.
 - [x] **`key-view-use-one-registration`** — a use registers once; four steps became three. surefold-platform#30.
-- [ ] **`key-callers-atomic-count`** — `KeyCallers` admits by an atomic count; no committed step.
+- [x] **`key-callers-atomic-count`** — `KeyCallers` admits by an atomic count; no committed step. surefold-platform#32.
       Done when: the ceiling is two, a story shows a call that arrives during close is refused or waited for and
       never neither, and every caller story is kept, rewritten or removed with its reason in the PR.
 - [ ] **`key-material-uses-outside-steps`** — `OwnedKeyMaterial` tracks uses in atomics.
