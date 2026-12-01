@@ -117,9 +117,11 @@ internal class OwnedKeyMaterial private constructor(
         }
     }
 
-    // A step, taken once: by the step that left the material unheld, or by the last use out after it.
+    // A step, taken once: by the step that left the material unheld, or by the last use out after it. The count is
+    // read again inside the step: a view borrowed and closed since the caller's read may have admitted a use.
     private fun zeroIfUnheld() {
-        if (state.peek().let { it.unheld && !it.zeroed }) state.update { if (it.unheld) it.copy(zeroed = true) else it }
+        if (!state.peek().let { it.unheld && !it.zeroed }) return
+        state.update { if (it.unheld && inUse.get() == 0) it.copy(zeroed = true) else it }
     }
 
     companion object {
