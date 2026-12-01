@@ -1,0 +1,116 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.surefold",
+    "module": "surefold-tenancy-crypto",
+    "version": "0.18.1-gcp-g5c7c8f5f",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.7.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 25,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "dev.surefold",
+          "module": "surefold-tenancy",
+          "version": {
+            "requires": "0.18.1-gcp-g5c7c8f5f"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "surefold-tenancy-crypto-0.18.1-gcp-g5c7c8f5f.jar",
+          "url": "surefold-tenancy-crypto-0.18.1-gcp-g5c7c8f5f.jar",
+          "size": 258491,
+          "sha512": "3ccbb567234d2085d0bba0f9042068293294da4de64d7964bfa1494a93b3267695935b6be9deb2a9b8062cb09ffbb32c5faed0218dc57d8ab085b8ea87e5d34b",
+          "sha256": "924ff3a88c3c2d09896e02388ec8f743c17ff9a9888307812d4616fff75ca12b",
+          "sha1": "8eb6419c05ba7d19e1414707262d9957852097d9",
+          "md5": "fd6544b0ef67d7d21f89411adebe9320"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 25,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "dev.surefold",
+          "module": "surefold-tenancy",
+          "version": {
+            "requires": "0.18.1-gcp-g5c7c8f5f"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "surefold-tenancy-crypto-0.18.1-gcp-g5c7c8f5f.jar",
+          "url": "surefold-tenancy-crypto-0.18.1-gcp-g5c7c8f5f.jar",
+          "size": 258491,
+          "sha512": "3ccbb567234d2085d0bba0f9042068293294da4de64d7964bfa1494a93b3267695935b6be9deb2a9b8062cb09ffbb32c5faed0218dc57d8ab085b8ea87e5d34b",
+          "sha256": "924ff3a88c3c2d09896e02388ec8f743c17ff9a9888307812d4616fff75ca12b",
+          "sha1": "8eb6419c05ba7d19e1414707262d9957852097d9",
+          "md5": "fd6544b0ef67d7d21f89411adebe9320"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "surefold-tenancy-crypto-0.18.1-gcp-g5c7c8f5f-sources.jar",
+          "url": "surefold-tenancy-crypto-0.18.1-gcp-g5c7c8f5f-sources.jar",
+          "size": 35741,
+          "sha512": "d561f0810fa40bf1f1d084d816233033e716f0a116902c1a60ff2432e5e628496b2418d129fc4998f915c02907663c991788f7fa1f849b74ade017eede7891cf",
+          "sha256": "7247d1ed40dd93e49d8a36ca62db6712408386b4d197a4cfd5b3e3856ba5eb9b",
+          "sha1": "f0136efe4ff7dc0e14e7cdf830ae000e042941e9",
+          "md5": "b4bbe842f68b3726d1f7805d31bfd8b2"
+        }
+      ]
+    }
+  ]
+}

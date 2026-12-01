@@ -1,0 +1,130 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.surefold",
+    "module": "surefold-jobs",
+    "version": "0.18.1-gcp-g5c7c8f5f",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.7.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 25,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "dev.surefold",
+          "module": "surefold",
+          "version": {
+            "requires": "0.18.1"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "surefold-jobs-0.18.1-gcp-g5c7c8f5f.jar",
+          "url": "surefold-jobs-0.18.1-gcp-g5c7c8f5f.jar",
+          "size": 115934,
+          "sha512": "59d6413ccdfa954e7e1dcd03c96f30901c4a57181e7748c54d79d5ac31f6fc2b49d51b7d5e4304aba169b83e3d79e81ab320fbb0a2c18dd3120e2b75e056815b",
+          "sha256": "3f24ba40ea151c0ea288245f723f262679c2353e86d64b38d882dcd20cb5dec3",
+          "sha1": "d89b8287f890516ff8b78f67b13385795a46586d",
+          "md5": "aad1eae7d7915f3b8c1a643a9a604863"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 25,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "dev.surefold",
+          "module": "surefold-postgres-notify",
+          "version": {
+            "requires": "0.18.1-gcp-g5c7c8f5f"
+          }
+        },
+        {
+          "group": "dev.surefold",
+          "module": "surefold-stream-forks",
+          "version": {
+            "requires": "0.18.1"
+          }
+        },
+        {
+          "group": "dev.surefold",
+          "module": "surefold",
+          "version": {
+            "requires": "0.18.1"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "surefold-jobs-0.18.1-gcp-g5c7c8f5f.jar",
+          "url": "surefold-jobs-0.18.1-gcp-g5c7c8f5f.jar",
+          "size": 115934,
+          "sha512": "59d6413ccdfa954e7e1dcd03c96f30901c4a57181e7748c54d79d5ac31f6fc2b49d51b7d5e4304aba169b83e3d79e81ab320fbb0a2c18dd3120e2b75e056815b",
+          "sha256": "3f24ba40ea151c0ea288245f723f262679c2353e86d64b38d882dcd20cb5dec3",
+          "sha1": "d89b8287f890516ff8b78f67b13385795a46586d",
+          "md5": "aad1eae7d7915f3b8c1a643a9a604863"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "surefold-jobs-0.18.1-gcp-g5c7c8f5f-sources.jar",
+          "url": "surefold-jobs-0.18.1-gcp-g5c7c8f5f-sources.jar",
+          "size": 27726,
+          "sha512": "a16ef8668902417b07ac202874b53ee11b39a006c6fb25753a59e0913c23ec03110b0c690fa991df2f5119e424ff9cb897d8cad4868782e64392bd955a698fc7",
+          "sha256": "650ef28287ed590da0a2201b857fc4b4e6f97a71c412af9be9a8b4f85fe4c8f7",
+          "sha1": "a2af1743a422d1b9994cb8345ae384aea3481011",
+          "md5": "91845f14d48c0f2c0947cf16cb0a7b16"
+        }
+      ]
+    }
+  ]
+}
