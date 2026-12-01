@@ -73,7 +73,7 @@ this same p99 by an owner decision of 4 November 2026.
 - [x] **`key-callers-atomic-count`** — `KeyCallers` admits by an atomic count; no committed step. surefold-platform#32.
       Done when: the ceiling is two, a story shows a call that arrives during close is refused or waited for and
       never neither, and every caller story is kept, rewritten or removed with its reason in the PR.
-- [ ] **`key-material-uses-outside-steps`** — `OwnedKeyMaterial` tracks uses in atomics.
+- [x] **`key-material-uses-outside-steps`** — `OwnedKeyMaterial` tracks uses in atomics. surefold-platform#33.
       Done when: the ceiling is zero for an ordinary use, a story shows revoke during a use wipes its copy and the
       use answers `Denied`, and a story shows the last use out of forgotten material wipes the source once.
 
