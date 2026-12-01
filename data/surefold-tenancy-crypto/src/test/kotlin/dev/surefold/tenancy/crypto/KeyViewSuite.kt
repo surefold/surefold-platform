@@ -1,5 +1,6 @@
 package dev.surefold.tenancy.crypto
 
+import dev.surefold.Clock
 import dev.surefold.Counter
 import dev.surefold.Metrics
 import dev.surefold.NoMetrics
@@ -263,22 +264,6 @@ object KeyViewSuite : Suite() {
             }
         }
 
-        test("a committed use with throwing instrumentation releases its unpublished use") {
-            withView(TestClock(Instant.EPOCH)) { material, view, source ->
-                val entered = Shared(false)
-                val marker = IllegalStateException("synthetic instrumentation")
-                failingCommit(marker) {
-                    shouldThrow<IllegalStateException>({ view.using { entered.update { true } } }) {
-                        (it === marker) shouldBe true
-                    }
-                }
-                entered.peek() shouldBe false
-                material.forget()
-                view.close()
-                source.all { it == 0.toByte() } shouldBe true
-            }
-        }
-
         test("borrow cleanup preserves the first instrumentation failure and suppresses the second") {
             val captured = TestClock(Instant.EPOCH)
             withView(captured) { material, view, source ->
@@ -326,13 +311,37 @@ object KeyViewSuite : Suite() {
             }
         }
 
+        // A use takes no step (spec 0004), so the cutoff is driven from the view's clock, read after the copy.
         test("expiry during use admission refuses before the callback") {
-            cutoffBeforeBody(commit = 0, revoke = false)
+            cutoffBeforeBody(revoke = false)
         }
 
-        // A use registers in one step (spec 0004), so the cutoff falls on that step: there is no publication after it.
-        test("revocation during use admission refuses before the callback") {
-            cutoffBeforeBody(commit = 0, revoke = true)
+        test("revocation during use admission wipes its copy and refuses before the callback") {
+            cutoffBeforeBody(revoke = true)
+        }
+
+        test("revocation racing uses either wipes and refuses or answers from an intact copy") {
+            repeat(RACE_ROUNDS) { revokeRacingUses() }
+        }
+
+        test("the last use out of forgotten material wipes the source and notifies once") {
+            val notices = Shared(0)
+            withView(TestClock(Instant.EPOCH), onTerminal = { notices.update { it + 1 } }) { material, view, source ->
+                view.using { _ ->
+                    material.forget()
+                    view.close()
+                    source.any { it != 0.toByte() } shouldBe true
+                    notices.peek() shouldBe 0
+                    "answer"
+                } shouldBe Either.Right("answer")
+                source.all { it == 0.toByte() } shouldBe true
+                notices.peek() shouldBe 1
+            }
+            notices.peek() shouldBe 1
+        }
+
+        test("forgetting during concurrent uses wipes the source only after the last use, before its notice") {
+            repeat(RACE_ROUNDS) { lastUseOutRace() }
         }
 
         test("independent held views close without releasing each other's material") {
@@ -446,7 +455,8 @@ object KeyViewSuite : Suite() {
                 metrics.locally(NoMetrics) { notices.update { it + 1 } }
             }) { material, view, _ ->
                 material.forget()
-                onCommittedStep(1, { throw failure }) {
+                // The close commits, then the zeroing, then the acknowledgement (spec 0004).
+                onCommittedStep(2, { throw failure }) {
                     shouldThrow<IllegalStateException>({ view.close() }) { (it === failure) shouldBe true }
                 }
                 notices.peek() shouldBe 1
@@ -578,7 +588,7 @@ private val deniedView = Either.Left(KeyError.Denied("the key view is unavailabl
 private val expiredView = Either.Left(KeyError.Unavailable("the key view has expired"))
 
 private fun <A> withView(
-    clock: TestClock,
+    clock: Clock,
     onTerminal: () -> Unit = {},
     block: (OwnedKeyMaterial, KeyView, ByteArray) -> A,
 ): A = resourceScope {
@@ -655,18 +665,95 @@ private fun <A> failingCommits(failures: List<IllegalStateException>, block: () 
     return metrics.locally(failing, block)
 }
 
-private fun cutoffBeforeBody(commit: Int, revoke: Boolean) {
-    val captured = TestClock(Instant.EPOCH)
+private fun cutoffBeforeBody(revoke: Boolean) {
     val entered = Shared(false)
-    withView(captured) { material, view, _ ->
-        onCommittedStep(commit, {
-            if (revoke) material.revoke() else captured.adjust(10.seconds)
-        }) {
-            view.using { entered.update { true } } shouldBe if (revoke) deniedView else expiredView
+    val reads = Shared(0)
+    val armed = Shared(false)
+    lateinit var material: OwnedKeyMaterial
+    // The second time a use reads the clock is after its copy and before the callback.
+    val cutting = object : Clock by TestClock(Instant.EPOCH) {
+        override fun now(): Instant {
+            if (!armed.peek() || reads.modify { it + 1 to it + 1 } != 2) return Instant.EPOCH
+            if (!revoke) return Instant.EPOCH.plusSeconds(10)
+            material.revoke()
+            return Instant.EPOCH
         }
+    }
+    withView(cutting) { held, view, source ->
+        material = held
+        armed.update { true }
+        view.using { entered.update { true } } shouldBe if (revoke) deniedView else expiredView
         entered.peek() shouldBe false
+        if (revoke) source.all { it == 0.toByte() } shouldBe true
     }
 }
+
+// Every answer is Denied or came from an intact copy, and every copy is wiped once its use is over.
+private fun revokeRacingUses() {
+    val copies = Shared(emptyList<ByteArray>())
+    withView(TestClock(Instant.EPOCH)) { material, view, source ->
+        val expected = source.copyOf()
+        val answers = clock.locally(SystemClock) {
+            timeout(10.seconds) {
+                scope {
+                    val uses = (1..RACE_CALLERS).map {
+                        async {
+                            view.using { working ->
+                                copies.update { it + working }
+                                working.contentEquals(expected)
+                            }
+                        }
+                    }
+                    material.revoke()
+                    uses.map { it.await() }
+                }
+            }
+        }
+        answers.all { it == Either.Right(true) || it == deniedView } shouldBe true
+        source.all { it == 0.toByte() } shouldBe true
+    }
+    copies.peek().all { bytes -> bytes.all { it == 0.toByte() } } shouldBe true
+}
+
+// Notices are at least once by design (a failed one is retried); each must find the source already wiped.
+private fun lastUseOutRace() {
+    val notices = Shared(0)
+    val wipedFirst = Shared(true)
+    val intact = Shared(true)
+    lateinit var source: ByteArray
+    withView(TestClock(Instant.EPOCH), onTerminal = {
+        wipedFirst.update { ok -> ok && source.all { it == 0.toByte() } }
+        notices.update { it + 1 }
+    }) { material, view, held ->
+        source = held
+        val expected = held.copyOf()
+        clock.locally(SystemClock) {
+            timeout(10.seconds) {
+                scope {
+                    val uses = (1..RACE_CALLERS).map {
+                        async {
+                            repeat(RACE_USES) {
+                                val answer = view.using { working -> working.contentEquals(expected) }
+                                if (answer != Either.Right(true) && answer != deniedView) intact.update { false }
+                            }
+                        }
+                    }
+                    material.forget()
+                    view.close()
+                    uses.forEach { it.await() }
+                }
+            }
+        }
+        source.all { it == 0.toByte() } shouldBe true
+        (notices.peek() >= 1) shouldBe true
+    }
+    intact.peek() shouldBe true
+    wipedFirst.peek() shouldBe true
+}
+
+private const val RACE_ROUNDS = 100
+private const val RACE_CALLERS = 4
+private const val RACE_USES = 20
 
 private fun <A> onCommittedStep(target: Int, action: () -> Unit, block: () -> A): A {
     val calls = Shared(0)
