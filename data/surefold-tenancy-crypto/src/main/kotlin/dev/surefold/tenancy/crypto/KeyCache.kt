@@ -435,7 +435,9 @@ internal class KeyCacheLedger(
             when (decision) {
                 null -> Unit
 
-                ReturnDecision.Delivered -> runPhase({ if (!removed()) reapPrepared(row) }, removed)
+                ReturnDecision.Delivered -> {
+                    val _ = runPhase({ if (!removed()) reapPrepared(row) }, removed)
+                }
 
                 ReturnDecision.Abort -> {
                     if (runPhase({ if (!removed()) transferPrepared(row) }, removed)) closeIntent(row.abort, runPhase)
@@ -449,7 +451,7 @@ internal class KeyCacheLedger(
         val acknowledged = { state.peek().pending.none { it === intent } }
         // The loop for Ack begins only after the exact action has finished.
         if (runPhase({ if (!acknowledged()) intent.action() }, acknowledged)) {
-            runPhase({ if (!acknowledged()) acknowledge(intent) }, acknowledged)
+            val _ = runPhase({ if (!acknowledged()) acknowledge(intent) }, acknowledged)
         }
     }
 

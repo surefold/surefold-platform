@@ -57,11 +57,11 @@ object SecretsSuite : Suite() {
                 secretId = "db/app",
                 initialPassword = "old-password",
             ) { password ->
-                val _ = builtPools.update { it + password }
+                builtPools.update { it + password }
                 FakeDataSource(
                     password = password,
                     expectedPassword = activePassword,
-                    onClose = { val _ = closedPools.update { it + password } },
+                    onClose = { closedPools.update { it + password } },
                 )
             }
 
@@ -81,12 +81,12 @@ object SecretsSuite : Suite() {
                 secretId = "db/app",
                 initialPassword = "old-password",
             ) { _ ->
-                val _ = builtPools.update { it + 1 }
+                builtPools.update { it + 1 }
                 object : DataSource by FakeDataSource("old-password", Shared("old-password"), {}) {
                     override fun getConnection(): Connection = throw SQLException("syntax error", "42601")
                 }
             }
-            val _ = shouldThrow<SQLException> { rotating.connection }
+            shouldThrow<SQLException> { rotating.connection }
             builtPools.peek() shouldBe 1
         }
     }

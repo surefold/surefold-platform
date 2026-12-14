@@ -40,8 +40,8 @@ object GcpKeyOperationsSuite : Suite() {
                     val aadB64 = body["additionalAuthenticatedData"]!!.jsonPrimitive.content
                     val plain = Base64.getDecoder().decode(plainB64)
                     val aad = Base64.getDecoder().decode(aadB64)
-                    val _ = storedPlain.update { plain }
-                    val _ = storedAad.update { aad.decodeToString() }
+                    storedPlain.update { plain }
+                    storedAad.update { aad.decodeToString() }
 
                     val cipher = plain.reversedArray()
                     val cipherCrc = CRC32C().apply { update(cipher) }.value
@@ -290,7 +290,7 @@ private class StrictKms(
         method == "POST" && path == "$RING_NAME/cryptoKeys" -> create(query, Json.parseToJsonElement(body).jsonObject)
 
         method == "POST" && path.endsWith(":destroy") -> {
-            val _ = destroyed.update { it + path.substringAfterLast('/').removeSuffix(":destroy") }
+            destroyed.update { it + path.substringAfterLast('/').removeSuffix(":destroy") }
             destroyStatus to """{"destroyTime":"$destroyTime"}"""
         }
 
@@ -307,7 +307,7 @@ private class StrictKms(
     private fun create(query: String, sent: JsonObject): Pair<Int, String> {
         val names = sent["labels"]!!.jsonObject.keys
         if (!names.all { Regex("[a-z][a-z0-9_-]{0,62}").matches(it) }) return 400 to "{}"
-        val _ = created.update { it + sent }
+        created.update { it + sent }
         return 200 to """{"name":"$RING_NAME/cryptoKeys/${query.removePrefix("cryptoKeyId=")}"}"""
     }
 
