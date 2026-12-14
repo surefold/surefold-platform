@@ -70,7 +70,7 @@ private class FakeSecretsClient(private val entries: Map<String, String>) : Secr
 
     override fun serviceName(): String = "secretsmanager"
     override fun close() {
-        val _ = closed.update { true }
+        closed.update { true }
     }
 
     override fun getSecretValue(request: Consumer<GetSecretValueRequest.Builder>): GetSecretValueResponse {
@@ -89,12 +89,12 @@ private class FakeSsmClient(private val entries: Map<String, String>) : SsmClien
 
     override fun serviceName(): String = "ssm"
     override fun close() {
-        val _ = closed.update { true }
+        closed.update { true }
     }
 
     override fun getParameter(request: Consumer<GetParameterRequest.Builder>): GetParameterResponse {
         val built = GetParameterRequest.builder().also { request.accept(it) }.build()
-        val _ = decryptFlags.update { it + (built.withDecryption() == true) }
+        decryptFlags.update { it + (built.withDecryption() == true) }
         val value = entries[built.name()] ?: throw ParameterNotFoundException.builder().build()
         return GetParameterResponse.builder()
             .parameter(Parameter.builder().name(built.name()).value(value).build())
@@ -105,7 +105,7 @@ private class FakeSsmClient(private val entries: Map<String, String>) : SsmClien
         request: Consumer<GetParametersByPathRequest.Builder>,
     ): GetParametersByPathResponse {
         val built = GetParametersByPathRequest.builder().also { request.accept(it) }.build()
-        val _ = decryptFlags.update { it + (built.withDecryption() == true) }
+        decryptFlags.update { it + (built.withDecryption() == true) }
         val all = entries.entries.filter { it.key.startsWith(built.path()) }
         val offset = built.nextToken()?.toIntOrNull() ?: 0
         val slice = all.drop(offset).take(2)

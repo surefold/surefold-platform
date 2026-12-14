@@ -29,3 +29,6 @@ tasks.test {
         },
     )
 }
+
+// `val _ =` drops runPhase's result on purpose, and only under the checker does it compile for detekt too.
+kotlin { compilerOptions { freeCompilerArgs.add("-Xreturn-value-checker=check") } }

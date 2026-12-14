@@ -41,13 +41,13 @@ object GcsFilesSuite : Suite() {
                     } else {
                         val bytes = exchange.requestBody.readAllBytes()
                         val contentType = exchange.requestHeaders.getFirst("Content-Type") ?: "application/octet-stream"
-                        val _ = genCounter.update { it + 1 }
+                        genCounter.update { it + 1 }
                         val gen = genCounter.peek().toString()
                         val etag = HexFormat.of().formatHex(
                             MessageDigest.getInstance("MD5").digest(bytes),
                         )
                         val obj = StoredObj(name, bytes, contentType, gen, etag)
-                        val _ = objects.update { map ->
+                        objects.update { map ->
                             (map + (name to (existing + obj))).toSortedMap()
                         }
                         val json = """
@@ -103,10 +103,10 @@ object GcsFilesSuite : Suite() {
                                 exchange.sendResponseHeaders(404, -1)
                                 exchange.close()
                             } else {
-                                val _ = genCounter.update { it + 1 }
+                                genCounter.update { it + 1 }
                                 val gen = genCounter.peek().toString()
                                 val copied = source.copy(key = toKey, generation = gen)
-                                val _ = objects.update { map ->
+                                objects.update { map ->
                                     (map + (toKey to listOf(copied))).toSortedMap()
                                 }
                                 val json = """{"done":true}""".encodeToByteArray()
@@ -118,7 +118,7 @@ object GcsFilesSuite : Suite() {
                         else -> {
                             val key = URLDecoder.decode(afterPrefix.removePrefix("/"), StandardCharsets.UTF_8)
                             if (exchange.requestMethod == "DELETE") {
-                                val _ = objects.update { map -> (map - key).toSortedMap() }
+                                objects.update { map -> (map - key).toSortedMap() }
                                 exchange.sendResponseHeaders(204, -1)
                                 exchange.close()
                             } else {
