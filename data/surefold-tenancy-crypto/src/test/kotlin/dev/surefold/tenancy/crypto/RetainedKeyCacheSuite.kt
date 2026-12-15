@@ -2798,8 +2798,9 @@ private fun pendingCaller(
                 probe.finish(caller)
                 closer.await()
                 // With a workerFailure, close() runs on the SingleFlight worker, which
-                // `closer.await()` does not join: the worker can still be unwinding.
-                eventually(5.seconds) { closeThread.isAlive shouldBe false }
+                // `closer.await()` does not join: join it before asking whether it ended.
+                flights.closeAndJoin()
+                closeThread.isAlive shouldBe false
                 callers
             }
         }
